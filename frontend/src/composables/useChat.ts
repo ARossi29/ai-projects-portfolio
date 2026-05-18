@@ -1,10 +1,46 @@
-import { ref } from 'vue'
+import { ref, onUnmounted } from 'vue'
 import type { Message } from '../types'
+
+const TYPING_INTERVAL_MS = 25
 
 export function useChat() {
   const messages = ref<Message[]>([])
   const sessionId = ref(crypto.randomUUID())
   const isStreaming = ref(false)
+
+  // ---- smoothing queue ----
+  const charQueue: string[] = []
+  let timerId: ReturnType<typeof setInterval> | null = null
+  let currentAssistant: Message | null = null
+
+  function startSmoothing(msg: Message) {
+    currentAssistant = msg
+    timerId = setInterval(() => {
+      if (charQueue.length === 0) return
+      const char = charQueue.shift()!
+      currentAssistant!.content += char
+    }, TYPING_INTERVAL_MS)
+  }
+
+  function stopSmoothing(flush: boolean) {
+    if (timerId !== null) {
+      clearInterval(timerId)
+      timerId = null
+    }
+    if (flush && currentAssistant !== null && charQueue.length > 0) {
+      currentAssistant.content += charQueue.join('')
+      charQueue.length = 0
+    }
+    currentAssistant = null
+  }
+
+  function cleanup() {
+    stopSmoothing(false)
+  }
+
+  // Safety: clean up timer if composable host unmounts mid-stream
+  onUnmounted(cleanup)
+  // ---- end smoothing queue ----
 
   async function send(question: string) {
     messages.value.push({ role: 'user', content: question })
@@ -12,6 +48,9 @@ export function useChat() {
     const assistantMsg: Message = { role: 'assistant', content: '' }
     messages.value.push(assistantMsg)
     isStreaming.value = true
+
+    // Start the smoothing timer — characters will appear one-by-one
+    startSmoothing(assistantMsg)
 
     try {
       const response = await fetch('/api/chat', {
@@ -24,6 +63,7 @@ export function useChat() {
       })
 
       if (!response.ok) {
+        stopSmoothing(true)
         const errData = await response.json().catch(() => ({ error: '请求失败' }))
         assistantMsg.content = `**错误：** ${errData.error || response.statusText}`
         isStreaming.value = false
@@ -58,13 +98,18 @@ export function useChat() {
           if (eventType === 'token' && dataLine) {
             try {
               const { token } = JSON.parse(dataLine)
-              assistantMsg.content += token
+              // Push each character into the smoothing queue
+              for (const char of token) {
+                charQueue.push(char)
+              }
             } catch {
               // skip malformed JSON
             }
           } else if (eventType === 'done') {
+            stopSmoothing(true)
             isStreaming.value = false
           } else if (eventType === 'error' && dataLine) {
+            stopSmoothing(true)
             try {
               const { error } = JSON.parse(dataLine)
               assistantMsg.content = `**错误：** ${error}`
@@ -76,6 +121,7 @@ export function useChat() {
         }
       }
     } catch (err) {
+      stopSmoothing(true)
       assistantMsg.content = `**网络错误：** ${err instanceof Error ? err.message : '连接失败，请检查网络'}`
     } finally {
       isStreaming.value = false
@@ -83,6 +129,7 @@ export function useChat() {
   }
 
   function newSession() {
+    stopSmoothing(false) // discard any queued chars
     sessionId.value = crypto.randomUUID()
     messages.value = []
   }
