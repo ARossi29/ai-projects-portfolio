@@ -3,6 +3,8 @@ package main
 import (
 	"log"
 	"ai-knowledge-qa/config"
+	"ai-knowledge-qa/handler"
+	"ai-knowledge-qa/service"
 	"github.com/gin-gonic/gin"
 )
 
@@ -10,12 +12,12 @@ func main() {
 	cfg := config.Load()
 
 	r := gin.Default()
-
 	r.Use(corsMiddleware(cfg.AllowedOrigin))
 
-	r.POST("/api/chat", func(c *gin.Context) {
-		c.JSON(200, gin.H{"status": "ok"}) // placeholder, replaced in Task 5
-	})
+	svc := service.NewChatService(cfg)
+	chatHandler := handler.NewChatHandler(svc)
+
+	r.POST("/api/chat", chatHandler.HandleSSE)
 
 	log.Printf("Server starting on %s", cfg.ListenAddr)
 	r.Run(cfg.ListenAddr)
