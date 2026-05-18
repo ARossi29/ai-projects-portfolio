@@ -19,9 +19,9 @@ type ChatService struct {
 	sessions   sync.Map
 }
 
-func NewChatService(cfg *config.Config) *ChatService {
+func NewChatService(cfg *config.Config, r *retriever.Retriever) *ChatService {
 	return &ChatService{
-		retriever: retriever.New(),
+		retriever: r,
 		llmClient: llm.NewDeepSeekClient(cfg),
 	}
 }

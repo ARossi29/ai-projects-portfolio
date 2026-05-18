@@ -4,6 +4,7 @@ import (
 	"log"
 	"ai-knowledge-qa/config"
 	"ai-knowledge-qa/handler"
+	"ai-knowledge-qa/retriever"
 	"ai-knowledge-qa/service"
 	"github.com/gin-gonic/gin"
 )
@@ -14,7 +15,13 @@ func main() {
 	r := gin.Default()
 	r.Use(corsMiddleware(cfg.AllowedOrigin))
 
-	svc := service.NewChatService(cfg)
+	// Load knowledge base from external JSON file
+	rtr, err := retriever.New(cfg.KnowledgeBasePath)
+	if err != nil {
+		log.Fatalf("failed to load knowledge base: %v", err)
+	}
+
+	svc := service.NewChatService(cfg, rtr)
 	chatHandler := handler.NewChatHandler(svc)
 
 	r.POST("/api/chat", chatHandler.HandleSSE)
