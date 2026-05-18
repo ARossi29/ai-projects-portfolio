@@ -20,7 +20,7 @@ func Load() *Config {
 		DeepSeekBaseURL:   getEnv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
 		ListenAddr:        getEnv("LISTEN_ADDR", ":8080"),
 		AllowedOrigin:     getEnv("ALLOWED_ORIGIN", "http://localhost:5173"),
-		KnowledgeBasePath: getEnv("KNOWLEDGE_BASE_PATH", "docs/knowledge-base.json"),
+		KnowledgeBasePath: getEnv("KNOWLEDGE_BASE_PATH", "../docs/knowledge-base.json"),
 	}
 }
 
