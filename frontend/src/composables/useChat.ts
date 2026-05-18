@@ -11,14 +11,16 @@ export function useChat() {
   // ---- smoothing queue ----
   const charQueue: string[] = []
   let timerId: ReturnType<typeof setInterval> | null = null
-  let currentAssistant: Message | null = null
+  let currentIndex: number | null = null
 
-  function startSmoothing(msg: Message) {
-    currentAssistant = msg
+  function startSmoothing(index: number) {
+    currentIndex = index
+    if (timerId !== null) return
     timerId = setInterval(() => {
-      if (charQueue.length === 0) return
+      if (charQueue.length === 0 || currentIndex === null) return
       const char = charQueue.shift()!
-      currentAssistant!.content += char
+      // ⚡ Access through reactive proxy so Vue detects the change
+      messages.value[currentIndex].content += char
     }, TYPING_INTERVAL_MS)
   }
 
@@ -27,30 +29,30 @@ export function useChat() {
       clearInterval(timerId)
       timerId = null
     }
-    if (flush && currentAssistant !== null && charQueue.length > 0) {
-      currentAssistant.content += charQueue.join('')
+    if (flush && currentIndex !== null && charQueue.length > 0) {
+      // ⚡ Same reactive path
+      messages.value[currentIndex].content += charQueue.join('')
       charQueue.length = 0
     }
-    currentAssistant = null
+    currentIndex = null
   }
 
   function cleanup() {
     stopSmoothing(false)
   }
 
-  // Safety: clean up timer if composable host unmounts mid-stream
   onUnmounted(cleanup)
   // ---- end smoothing queue ----
 
   async function send(question: string) {
     messages.value.push({ role: 'user', content: question })
 
-    const assistantMsg: Message = { role: 'assistant', content: '' }
-    messages.value.push(assistantMsg)
+    const assistantIdx = messages.value.length
+    messages.value.push({ role: 'assistant', content: '' })
     isStreaming.value = true
 
-    // Start the smoothing timer — characters will appear one-by-one
-    startSmoothing(assistantMsg)
+    // Start smoothing — pass index so we always mutate through the reactive proxy
+    startSmoothing(assistantIdx)
 
     try {
       const response = await fetch('/api/chat', {
@@ -65,7 +67,7 @@ export function useChat() {
       if (!response.ok) {
         stopSmoothing(true)
         const errData = await response.json().catch(() => ({ error: '请求失败' }))
-        assistantMsg.content = `**错误：** ${errData.error || response.statusText}`
+        messages.value[assistantIdx].content = `**错误：** ${errData.error || response.statusText}`
         isStreaming.value = false
         return
       }
@@ -76,60 +78,77 @@ export function useChat() {
 
       while (true) {
         const { done, value } = await reader.read()
-        if (done) break
 
-        buffer += decoder.decode(value, { stream: true })
+        // 🔴 FIX 1: Always decode even if done — value may carry final bytes
+        if (value) {
+          buffer += decoder.decode(value, { stream: true })
+        }
+
+        // Parse complete SSE events (separated by \n\n)
         const parts = buffer.split('\n\n')
+        // Keep the last (potentially incomplete) segment as the new buffer
         buffer = parts.pop() || ''
 
         for (const part of parts) {
-          const lines = part.split('\n')
-          let eventType = ''
-          let dataLine = ''
+          if (!part.trim()) continue
+          handleSSEEvent(part, assistantIdx)
+        }
 
-          for (const line of lines) {
-            if (line.startsWith('event:')) {
-              eventType = line.slice(6).trim()
-            } else if (line.startsWith('data:')) {
-              dataLine = line.slice(5).trim()
-            }
+        // 🔴 FIX 2: When stream ends, drain any remaining data in buffer
+        if (done) {
+          if (buffer.trim()) {
+            handleSSEEvent(buffer, assistantIdx)
+            buffer = ''
           }
-
-          if (eventType === 'token' && dataLine) {
-            try {
-              const { token } = JSON.parse(dataLine)
-              // Push each character into the smoothing queue
-              for (const char of token) {
-                charQueue.push(char)
-              }
-            } catch {
-              // skip malformed JSON
-            }
-          } else if (eventType === 'done') {
-            stopSmoothing(true)
-            isStreaming.value = false
-          } else if (eventType === 'error' && dataLine) {
-            stopSmoothing(true)
-            try {
-              const { error } = JSON.parse(dataLine)
-              assistantMsg.content = `**错误：** ${error}`
-            } catch {
-              assistantMsg.content = '**错误：** 服务器返回异常'
-            }
-            isStreaming.value = false
-          }
+          break
         }
       }
     } catch (err) {
       stopSmoothing(true)
-      assistantMsg.content = `**网络错误：** ${err instanceof Error ? err.message : '连接失败，请检查网络'}`
+      messages.value[assistantIdx].content =
+        `**网络错误：** ${err instanceof Error ? err.message : '连接失败，请检查网络'}`
     } finally {
       isStreaming.value = false
     }
   }
 
+  function handleSSEEvent(part: string, assistantIdx: number) {
+    const lines = part.split('\n')
+    let eventType = ''
+    let dataLine = ''
+
+    for (const line of lines) {
+      if (line.startsWith('event:')) {
+        eventType = line.slice(6).trim()
+      } else if (line.startsWith('data:')) {
+        dataLine = line.slice(5).trim()
+      }
+    }
+
+    if (eventType === 'token' && dataLine) {
+      try {
+        const { token } = JSON.parse(dataLine)
+        for (const char of token) {
+          charQueue.push(char)
+        }
+      } catch {
+        // skip malformed JSON
+      }
+    } else if (eventType === 'done') {
+      stopSmoothing(true)
+    } else if (eventType === 'error' && dataLine) {
+      stopSmoothing(true)
+      try {
+        const { error } = JSON.parse(dataLine)
+        messages.value[assistantIdx].content = `**错误：** ${error}`
+      } catch {
+        messages.value[assistantIdx].content = '**错误：** 服务器返回异常'
+      }
+    }
+  }
+
   function newSession() {
-    stopSmoothing(false) // discard any queued chars
+    stopSmoothing(false)
     sessionId.value = crypto.randomUUID()
     messages.value = []
   }
