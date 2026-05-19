@@ -1,0 +1,26 @@
+# Dependencies
+backend/vendor/
+frontend/node_modules/
+frontend/unpackage/
+
+# Build output
+backend/cmd/server/server.exe
+backend/cmd/server/server
+
+# Data
+backend/data/
+*.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Environment
+.env
+*.local
+
+# OS
+.DS_Store
+Thumbs.db

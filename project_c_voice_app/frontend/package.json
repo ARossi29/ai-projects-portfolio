@@ -1,0 +1,16 @@
+{
+  "name": "ai-voice-app",
+  "version": "1.0.0",
+  "description": "AI 灵感捕手 — Voice-to-Text Assistant",
+  "private": true,
+  "scripts": {
+    "dev": "uni-app dev",
+    "build": "uni-app build"
+  },
+  "dependencies": {
+    "@dcloudio/uni-ui": "^1.5.0"
+  },
+  "uni-app": {
+    "scripts": {}
+  }
+}
